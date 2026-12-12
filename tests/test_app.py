@@ -45,3 +45,49 @@ def test_dashboard_is_served():
         response = client.get("/")
         assert response.status_code == 200
         assert "EXCHANGE STREAM LAB" in response.text
+
+
+from adapters import parse_binance_ticker, parse_bybit_ticker, parse_okx_ticker
+
+
+def test_parse_binance_combined_stream_payload():
+    result = parse_binance_ticker({"stream": "btcusdt@ticker", "data": {
+        "s": "BTCUSDT", "c": "67123.45", "P": "1.25", "v": "123.4", "E": 1700000000000
+    }})
+    assert result == {"symbol": "BTCUSDT", "price": 67123.45, "change_pct": 1.25,
+                      "volume_24h": 123.4, "exchange_ts_ms": 1700000000000.0}
+
+
+def test_parse_bybit_ticker_payload_converts_fraction_to_percent():
+    result = parse_bybit_ticker({"ts": 1700000000123, "data": {
+        "symbol": "ETHUSDT", "lastPrice": "3200.5", "price24hPcnt": "0.025", "volume24h": "900"
+    }})
+    assert result["symbol"] == "ETHUSDT"
+    assert result["price"] == 3200.5
+    assert result["change_pct"] == 2.5
+    assert result["exchange_ts_ms"] == 1700000000123.0
+
+
+def test_parse_okx_ticker_calculates_change_from_open():
+    result = parse_okx_ticker({"data": [{
+        "instId": "BTC-USDT", "last": "66000", "open24h": "65000",
+        "vol24h": "55", "ts": "1700000000456"
+    }]})
+    assert len(result) == 1
+    assert result[0]["symbol"] == "BTCUSDT"
+    assert result[0]["change_pct"] == 100 * (66000 / 65000 - 1)
+
+
+def test_parsers_ignore_unsubscribed_symbols_and_empty_messages():
+    assert parse_binance_ticker({"data": {"s": "SOLUSDT", "c": "100"}}) is None
+    assert parse_bybit_ticker({"op": "subscribe", "success": True}) is None
+    assert parse_okx_ticker({"data": []}) == []
+
+
+def test_live_tick_removes_simulated_values_from_snapshot():
+    store = MarketStore()
+    store.update("SIMULATOR", "BTCUSDT", 64000, simulated=True)
+    store.update("Bybit", "BTCUSDT", 67000, simulated=False)
+    snapshot = store.snapshot()
+    assert all(not ticker["simulated"] for ticker in snapshot["tickers"])
+    assert "SIMULATOR:BTCUSDT" not in store.history
