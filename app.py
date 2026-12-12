@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 import websockets
+from adapters import parse_binance_ticker, parse_bybit_ticker, parse_okx_ticker
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse
 
@@ -54,6 +55,11 @@ class MarketStore:
         now = received_at or time.time()
         key = f"{exchange}:{symbol}"
         previous = self.tickers.get(key, {}).get("price")
+        if not simulated:
+            stale = [k for k, value in self.tickers.items() if value.get("simulated")]
+            for stale_key in stale:
+                self.tickers.pop(stale_key, None)
+                self.history.pop(stale_key, None)
         item = {
             "exchange": exchange,
             "symbol": symbol,
@@ -144,10 +150,10 @@ async def binance_stream() -> None:
         await publish({"type": "source", "source": store.sources["Binance"]})
         async for raw in ws:
             msg = json.loads(raw)
-            data = msg.get("data", msg)
-            symbol = data.get("s", "")
-            if symbol in SYMBOLS:
-                store.update("Binance", symbol, float(data.get("c", 0)), float(data.get("P", 0)), float(data.get("v", 0)), exchange_ts_ms=float(data.get("E", 0) or 0))
+            parsed = parse_binance_ticker(msg)
+            if parsed:
+                symbol = parsed["symbol"]
+                store.update("Binance", symbol, parsed["price"], parsed["change_pct"], parsed["volume_24h"], exchange_ts_ms=parsed["exchange_ts_ms"])
                 await publish({"type": "ticker", "ticker": store.tickers[f"Binance:{symbol}"]})
 
 
@@ -159,12 +165,10 @@ async def bybit_stream() -> None:
         await publish({"type": "source", "source": store.sources["Bybit"]})
         async for raw in ws:
             msg = json.loads(raw)
-            data = msg.get("data")
-            if not isinstance(data, dict):
-                continue
-            symbol = data.get("symbol", "")
-            if symbol in SYMBOLS and data.get("lastPrice"):
-                store.update("Bybit", symbol, float(data["lastPrice"]), float(data.get("price24hPcnt", 0)) * 100, float(data.get("volume24h", 0)), exchange_ts_ms=float(msg.get("ts", 0) or 0))
+            parsed = parse_bybit_ticker(msg)
+            if parsed:
+                symbol = parsed["symbol"]
+                store.update("Bybit", symbol, parsed["price"], parsed["change_pct"], parsed["volume_24h"], exchange_ts_ms=parsed["exchange_ts_ms"])
                 await publish({"type": "ticker", "ticker": store.tickers[f"Bybit:{symbol}"]})
 
 
@@ -177,15 +181,10 @@ async def okx_stream() -> None:
         await publish({"type": "source", "source": store.sources["OKX"]})
         async for raw in ws:
             msg = json.loads(raw)
-            for data in msg.get("data", []):
-                inst = data.get("instId", "")
-                symbol = inst.replace("-", "")
-                last = float(data.get("last", 0) or 0)
-                opened = float(data.get("open24h", 0) or 0)
-                if symbol in SYMBOLS and last > 0:
-                    change = ((last / opened) - 1) * 100 if opened > 0 else 0.0
-                    store.update("OKX", symbol, last, change, float(data.get("vol24h", 0) or 0), exchange_ts_ms=float(data.get("ts", 0) or 0))
-                    await publish({"type": "ticker", "ticker": store.tickers[f"OKX:{symbol}"]})
+            for parsed in parse_okx_ticker(msg):
+                symbol = parsed["symbol"]
+                store.update("OKX", symbol, parsed["price"], parsed["change_pct"], parsed["volume_24h"], exchange_ts_ms=parsed["exchange_ts_ms"])
+                await publish({"type": "ticker", "ticker": store.tickers[f"OKX:{symbol}"]})
 
 
 async def demo_fallback_loop() -> None:
