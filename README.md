@@ -39,6 +39,16 @@ Open http://127.0.0.1:8765
 
 No API keys are required. No account data is accessed and no orders are placed. Synthetic prices are never represented as exchange quotes.
 
+## Exchange payload adapters
+
+Exchange payload parsing is isolated in `adapters.py` for Binance, Bybit and OKX. Unit tests cover the normalized ticker fields, Bybit percentage conversion, OKX 24-hour change calculation, and ignored symbols.
+
+When the first live exchange tick arrives, simulated ticker entries and their history are removed so synthetic prices cannot remain mixed into a live snapshot.
+
+## Continuous integration
+
+GitHub Actions runs the pytest suite on pushes to `main` and pull requests targeting `main` using Python 3.12.
+
 ## Tests
 
 ```powershell
